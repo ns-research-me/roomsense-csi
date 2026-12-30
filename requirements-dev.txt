@@ -2,7 +2,7 @@
 # `python -m pip install -r requirements-dev.txt`). Runtime pins are included.
 -r requirements.txt
 bandit==1.9.4
-hypothesis==6.177.4
+hypothesis==6.179.0
 pip-audit==2.10.1
 pyserial==3.5
 semgrep==1.190.0
