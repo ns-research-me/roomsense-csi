@@ -411,9 +411,19 @@ def main():
         parser.error(str(err))
     try:
         page = (ROOT / "RoomSense-CSI.html").read_bytes()
-    except OSError as err:
-        parser.error(f"cannot read RoomSense-CSI.html ({err.strerror or err}); "
-                     "build dashboard/ then run python3 build_offline.py")
+    except OSError:
+        # The offline bundle is a generated, gitignored artifact. The
+        # receiver (UDP ingest + snapshot API) must still start without it
+        # (fresh clone / CI before the dashboard build); serve a minimal
+        # placeholder at / instead of refusing to run.
+        print("RoomSense-CSI.html not found; serving placeholder page. "
+              "Build dashboard/ then run python3 build_offline.py for the "
+              "full dashboard.", flush=True)
+        page = (b"<!DOCTYPE html><html><head><title>RoomSense CSI</title>"
+                b"</head><body><h1>RoomSense CSI receiver running</h1>"
+                b"<p>Dashboard bundle not built yet. Live data: "
+                b"<a href=\"/snapshot.json\">/snapshot.json</a></p>"
+                b"</body></html>")
     page = page.replace(b"<head>", b'<head><meta name="csi-receiver" content="local">', 1)
     live = not args.simulate
     auth_config = None
