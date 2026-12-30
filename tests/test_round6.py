@@ -156,7 +156,7 @@ class TestProgramArtifacts(unittest.TestCase):
             self.assertTrue(persona["tests"])
         self.assertEqual(len({p["id"] for p in module.PERSONAS}), 12)
         workflow = (ROOT / ".github" / "workflows" / "security-calendar.yml").read_text(encoding="utf8")
-        for cron in ("17 5 * * 1", "41 3 1-7 * 6", "23 4 1-7 1,4,7,10"):
+        for cron in ("17 5 * * 1", "41 3 1-7 * 6", "23 4 1-7 1,4,7,10 1"):
             self.assertIn(cron, workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertNotIn("pull_request_target", workflow)
