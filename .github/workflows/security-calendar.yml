@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "17 5 * * 1"              # weekly persona rotation (Monday)
     - cron: "41 3 1-7 * 6"            # monthly chaos game day (first Saturday)
-    - cron: "23 4 1-7 1,4,7,10"       # quarterly re-audit (first Monday Jan/Apr/Jul/Oct)
+    - cron: "23 4 1-7 1,4,7,10 1"       # quarterly re-audit (first Monday Jan/Apr/Jul/Oct)
   workflow_dispatch:
     inputs:
       mode:
@@ -91,7 +91,7 @@ jobs:
 
   quarterly-reaudit:
     name: Quarterly re-audit (R4 procedure)
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'quarterly' || github.event.schedule == '23 4 1-7 1,4,7,10'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'quarterly' || github.event.schedule == '23 4 1-7 1,4,7,10 1'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

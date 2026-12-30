@@ -33,7 +33,7 @@ jobs:
         run: python -m bandit -q -r csi rooms.py demo.py build_offline.py verify_simulation.py verify_rooms.py
       - name: Semgrep Python rules
         run: semgrep scan --config p/python --metrics off --error --quiet csi rooms.py demo.py build_offline.py verify_simulation.py verify_rooms.py
-      - name: pip-audit (CVE-2026-137940 accepted: ImageMath unused, no fixed release)
+      - name: "pip-audit (CVE-2026-137940 accepted: ImageMath unused, no fixed release)"
         run: python -m pip_audit -r requirements.txt --strict --ignore-vuln CVE-2026-137940
       - name: Permanent security, correctness, fuzz, state-machine and Round 3/4 suites
         run: python -m unittest tests.test_security tests.test_correctness tests.test_fuzz tests.test_round3 tests.test_state_machine tests.test_perf_gate tests.test_round5 tests.test_round6 tests.test_pen_r6 -v
