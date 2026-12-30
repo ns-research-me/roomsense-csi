@@ -1,0 +1,137 @@
+name: Security
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"  # weekly dependency/SAST drift check
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-security:
+    name: Python SAST, dependency audit, secret scan, security tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned security tooling
+        run: python -m pip install -r requirements-dev.txt
+      - name: Bandit (B105/B104/B310 reconciled with justified inline nosec)
+        run: python -m bandit -q -r csi rooms.py demo.py build_offline.py verify_simulation.py verify_rooms.py
+      - name: Semgrep Python rules
+        run: semgrep scan --config p/python --metrics off --error --quiet csi rooms.py demo.py build_offline.py verify_simulation.py verify_rooms.py
+      - name: pip-audit (CVE-2026-137940 accepted: ImageMath unused, no fixed release)
+        run: python -m pip_audit -r requirements.txt --strict --ignore-vuln CVE-2026-137940
+      - name: Permanent security, correctness, fuzz, state-machine and Round 3/4 suites
+        run: python -m unittest tests.test_security tests.test_correctness tests.test_fuzz tests.test_round3 tests.test_state_machine tests.test_perf_gate tests.test_round5 tests.test_round6 tests.test_pen_r6 -v
+      - name: Living risk register check, incident triggers and live penetration test
+        run: |
+          python scripts/risk_register_check.py
+          python -m unittest tests.test_round6 tests.test_pen_r6 -v
+          python scripts/pen_test.py --quick --out pen-test-result.json
+      - name: Gitleaks 8.30.1 (history + working tree, checksum-pinned)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks git --config .gitleaks.toml --redact --no-banner .
+          /tmp/gitleaks dir --config .gitleaks.toml --redact --no-banner .
+
+  dashboard-security:
+    name: TypeScript SAST, npm audit, replay validation tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned Semgrep
+        run: python -m pip install semgrep==1.190.0
+      - name: Semgrep TypeScript + React rules
+        run: semgrep scan --config p/typescript --config p/react --metrics off --error --quiet dashboard/src
+      - name: Install from package-lock.json
+        working-directory: dashboard
+        run: npm ci --no-audit --no-fund
+      - name: npm audit (high/critical gate)
+        working-directory: dashboard
+        run: npm audit --audit-level=high
+      - name: Replay validation tests
+        working-directory: dashboard
+        run: npm test
+      - name: Type-check and production build
+        working-directory: dashboard
+        run: npm run build
+
+  mutation-gate:
+    name: Mutation gate (overall >= 90%, security-critical >= 95%)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install pinned toolchain + host g++
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++
+          python -m pip install -r requirements-dev.txt
+          cd dashboard && npm ci --no-audit --no-fund
+      - name: Run mutant-killing gate
+        run: python scripts/mutation_gate.py --threshold 90 --critical-threshold 95 --critical-modules receiver,detector,alerts,firmware-json --out mutation-gate-result.json
+
+  firmware-security:
+    name: Cppcheck and host encoder/bounds test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install cppcheck and numpy for host tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck
+          cppcheck --version
+          python -m pip install numpy==2.5.5
+      - name: Cppcheck frame_json.h
+        run: cppcheck --enable=warning,style,performance,portability --error-exitcode=1 --std=c++11 --language=c++ --suppress=missingIncludeSystem --suppress=unusedFunction "-D__has_include(x)=0" firmware/frame_json.h
+      - name: Host C++ encoder test (g++)
+        run: python -m unittest tests.test_monitoring.TestMonitoring.test_firmware_encoder_round_trip -v

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Least privilege; every third-party action is pinned to a full commit SHA.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-dashboard:
+    name: Python tests, verification, dashboard build and offline bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install pinned Python dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Unit + security tests
+        run: python -m unittest discover -s tests -v
+      - name: Simulation demo (baseline)
+        run: python demo.py
+      - name: Generate replay + verification artifacts
+        run: python verify_simulation.py
+      - name: Multi-room verification
+        run: python verify_rooms.py
+      - name: Install dashboard from lockfile
+        working-directory: dashboard
+        run: npm ci --no-audit --no-fund
+      - name: Dashboard validation tests
+        working-directory: dashboard
+        run: npm test
+      - name: Build dashboard (type-check + Vite)
+        working-directory: dashboard
+        run: npm run build
+      - name: Build portable offline dashboard
+        run: python build_offline.py
+      - name: Verify generated offline bundle exists
+        run: python -c "from pathlib import Path; p=Path('RoomSense-CSI.html'); assert p.stat().st_size > 100000; print(p.name, p.stat().st_size)"
+
+  firmware-build:
+    name: ESP32 firmware compile (Arduino-ESP32 2.0.17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned PlatformIO
+        run: python -m pip install platformio==6.2.0
+      - name: Compile-only example config (gitignored path; no real credentials)
+        run: cp firmware/config.example.h firmware/csi_local_config.h
+      - name: Build firmware
+        run: pio run -d firmware

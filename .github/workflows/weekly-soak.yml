@@ -1,0 +1,38 @@
+name: Weekly Soak
+
+on:
+  schedule:
+    - cron: "41 2 * * 0"   # weekly Sunday 02:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-soak
+  cancel-in-progress: false
+
+jobs:
+  weekly-soak:
+    name: 1-hour wall-clock soak (20 Hz x 4 rooms) with leak checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned runtime
+        run: python -m pip install -r requirements.txt
+      - name: Run 60-minute wall-clock soak with RSS/fd leak checks
+        run: python scripts/soak_ci.py --minutes 60 --rooms 4 --rate 20 --out soak-ci-result.json
+      - name: Upload soak result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-soak-result-${{ github.run_number }}
+          path: soak-ci-result.json
+          retention-days: 30
