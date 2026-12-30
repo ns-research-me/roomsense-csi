@@ -68,7 +68,9 @@ export const CONNECTION_ORDER: ConnectionState[] = [
 ];
 
 export function isConnectionState(value: unknown): value is ConnectionState {
-  return typeof value === 'string' && value in CONNECTION_META;
+  // Object.hasOwn (not `in`): prototype keys like "toString"/"constructor"
+  // must never be accepted as connection states from snapshot JSON.
+  return typeof value === 'string' && Object.hasOwn(CONNECTION_META, value);
 }
 
 export function ConnectionPill({

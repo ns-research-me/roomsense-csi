@@ -1,0 +1,30 @@
+# Living Risk Register (Rounds 1-6 accepted risks)
+
+Accepted residual risks never expire silently. Every row has a named owner,
+a real review date, and a mitigation/trigger. `scripts/risk_register_check.py`
+fails closed on malformed rows or any `Review by` date on or before the check
+date; the quarterly re-audit (`docs/QUARTERLY_REAUDIT.md`) invokes it and the
+security workflow runs it on every push/PR. Reviewing a risk means confirming
+the mitigation/trigger, recording evidence in the round/quarterly report, and
+only then setting a new date. Removing a risk requires evidence that the
+mitigation landed or hardware validation passed.
+
+| ID | Risk | Rounds | Owner | Review by | Status | Mitigation / trigger |
+|---|---|---|---|---|---|---|
+| RR-01 | Weak/slow/canceling human signals classify as silent `empty` (false empty during real presence) | R4 | Detection maintainer | 2027-03-31 | Accepted with gate | Hardware graduation campaign must measure sensitivity; keep documented warning (not safety-critical); physical adversarial tests slow-walk/hours-still/two-people; `failure-mode-honesty.md`; trigger: hardware review date or detector change |
+| RR-02 | Real RF/ESP32 accuracy unverified; thresholds simulator-tuned; hardware pending | R1/R2/R5 | Hardware lead | 2027-01-31 | Accepted with gate | `docs/HARDWARE_GRADUATION_CAMPAIGN.md` and `scripts/hardware_campaign.py` one-command capture/replay; run before claiming real detection; trigger: boards available or review date |
+| RR-03 | Missed/delayed alert via channel outage, 300 s cooldown, or 16-slot priority queue saturation | R1/R2/R3 | Operations maintainer | 2027-03-31 | Accepted | Priority buffer for intrusion, alert diagnostics retained; monitor alert queue/outage; redundancy recommendation; trigger: channel change or incident IR-03 |
+| RR-04 | On-path LAN attacker / pinned-peer IP spoof can replay captured signed frames in increasing order; frame key embedded in firmware | R1/R2/R5 | Security lead | 2027-03-31 | Accepted | HMAC + peer pin + strict monotonic timestamps + heartbeat window clear; rotate keys, VLAN/ARP protection; monitor audit/health; trigger: transport change or incident |
+| RR-05 | Local occupancy metadata readable by same-account process via loopback snapshot/console (no HTTP auth) | R1/R2 | Privacy owner | 2027-03-31 | Accepted | Loopback-only bind, Host check, CSP/no-store; OS account isolation; documented local trust boundary; trigger: remote access requested |
+| RR-06 | Pre-parse UDP/network flood CPU saturation can delay monitoring before token-bucket limiter | R1/R2 | Operations maintainer | 2027-03-31 | Accepted | Firewall/VLAN UDP 5500 to board IPs, kernel rate limit; bounded parser/queues; self-monitor `low_frame_rate`/`state_churn`; trigger: incident IR-03 |
+| RR-07 | Explicit `--allow-unauthenticated-udp` opt-out reopens LAN spoofing | R1/R2 | Operator | 2027-03-31 | Accepted | Explicit flag + warning; live mode requires keys by default; audit trail records receiver start mode; trigger: live deployment review |
+| RR-08 | Explicit `smtp_starttls=false` without credentials sends plaintext email | R1/R2 | Operator | 2027-03-31 | Accepted | Credentials refused without STARTTLS; explicit flag only; private channel guidance; trigger: alert config review / incident IR-02 |
+| RR-09 | Pillow 13.0.0 CVE-2026-137940 (ImageMath unused, no fixed release) | R1/R2 | Security lead | 2027-03-31 | Accepted | Pinned dependency, no untrusted images/ImageMath path, explicit `pip-audit --ignore-vuln`, weekly dependency drift check; trigger: fixed release or quarterly review |
+| RR-10 | Alert-channel metadata (room/state/time) exposes occupancy to Telegram/SMTP readers and servers | R5 | Privacy owner | 2027-03-31 | Accepted | Alerts off by default, minimal labels, private channel, retention guidance; redaction; trigger: alert-content change or quarterly review |
+| RR-11 | Firmware tampering / extracted keys; no secure-boot or flash-encryption enforced in repo; OTA not implemented | R5 | Firmware maintainer | 2027-01-31 | Accepted with gate | Provisioning checklist requires secure boot v2 + flash encryption, key rotation; OTA policy in `docs/EVOLVABILITY.md`; physical campaign; trigger: provisioning/OTA change |
+| RR-12 | Pinned-peer replay after heartbeat expiry (previously captured future sequence) | R5 | Security lead | 2027-03-31 | Accepted | Documented residual + regression test; rotate keys/peer pin; hardware nonce/OTA epoch only if added; trigger: transport redesign |
+| RR-13 | Two dashboard tabs last-write-wins can lose one tab's config edit (no corruption) | R3 | Dashboard maintainer | 2027-03-31 | Accepted | Complete valid writes + re-validation; Node `rooms.test.mjs`; documented limitation; trigger: multi-tab feature change |
+| RR-14 | Remote GitHub Actions / PR run never executed here (no push credentials); local equivalents green | R1-R5 | Release owner | 2027-01-15 | Open | 27-patch git-am series + SHA-pinned workflows; run CI on first credentialed push; trigger: credentials available or review date |
+| RR-15 | TV/Python transient intrusion-label divergence is documented intended behavior (both alert) | R2/R3 | Detection maintainer | 2027-03-31 | Accepted | Differential harness acceptable-set rationale in SECURITY.md/differential report; trigger: detector threshold change |
+| RR-16 | Alert cooldown/queue can hide repeated state churn from external notifications; self-monitor warnings may be console-only when alerts disabled | R5/R6 | Operations maintainer | 2027-03-31 | Accepted | `/snapshot.json` health, console `[SELF-MONITOR]`, config-audit log, incident trigger CLI; monitor health externally; trigger: operations runbook change |
+| RR-17 | Penetration test harness is loopback-only and single-device; it does not cover LAN ARP spoofing, real-board timing, or kernel/network-level flood saturation | R6b | Security lead | 2027-03-31 | Accepted | `scripts/pen_test.py` live receiver tests UDP/HTTP/config/flood/secret surfaces; LAN/ARP/hardware coverage via hardware campaign + RR-02/RR-04; trigger: network/hardware change or incident |

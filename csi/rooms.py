@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict, dataclass, field
+import logging
+import math
 from threading import Lock
 
 from .connection import (HEARTBEAT_TIMEOUT_SECONDS, ConnectionTracker,
@@ -11,8 +13,16 @@ from .detector import CSIDetector, STEP_FRAMES, WINDOW_FRAMES
 from .simulator import CSIFrame, DEVICE_ID
 
 CALIBRATION = 2 * WINDOW_FRAMES
+MAX_DEVICES = 256
 # Detection readings go stale on the same heartbeat as the connection.
 STALE_SECONDS = HEARTBEAT_TIMEOUT_SECONDS
+
+
+def _finite_score(value: float | None) -> float | None:
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
 
 
 @dataclass(frozen=True)
@@ -25,6 +35,8 @@ class Device:
 def devices_from_json(rows: object) -> list[Device]:
     if not isinstance(rows, list) or not rows:
         raise ValueError("Expected a nonempty list of devices")
+    if len(rows) > MAX_DEVICES:
+        raise ValueError(f"At most {MAX_DEVICES} devices are supported")
     devices: list[Device] = []
     seen: set[str] = set()
     rooms: dict[str, str] = {}
@@ -50,11 +62,13 @@ class Sensor:
     detector: CSIDetector = field(default_factory=CSIDetector)
     window: deque[CSIFrame] = field(default_factory=lambda: deque(maxlen=CALIBRATION))
     peer: str | None = None
+    expected_peer: str | None = None
     width: int | None = None
     last_seen: float | None = None
     last_timestamp: float | None = None
     state: str = "waiting"
     score: float | None = None
+    diagnostics: dict | None = None
     rssi: float | None = None
     received: int = 0
     pending: int = 0
@@ -66,13 +80,16 @@ class Sensor:
         if self.state != "offline":
             self.state = "offline"
             self.score = self.rssi = self.last_timestamp = None
+            self.diagnostics = None
             self.pending = 0
             self.window.clear()
 
     def accept(self, frame: CSIFrame, peer: str, now: float) -> bool:
-        # Reject conflicting senders, widths and reordered samples before
-        # they can contribute to a baseline or refresh a stale sensor.
-        if ((self.peer is not None and peer != self.peer)
+        # Reject unapproved senders, conflicting senders, widths and reordered
+        # samples before they can contribute to a baseline or refresh a
+        # stale sensor.  Pin the first peer only after all checks pass.
+        if ((self.expected_peer is not None and peer != self.expected_peer)
+                or (self.peer is not None and peer != self.peer)
                 or (self.width is not None and self.width != frame.n_subcarriers)
                 or (self.last_timestamp is not None and frame.timestamp <= self.last_timestamp)):
             return False
@@ -96,8 +113,31 @@ class Sensor:
             return True
         if self.pending >= STEP_FRAMES:
             self.pending = 0
-            result = self.detector.classify_window(list(self.window))
-            self.score = round(result.anomaly_score, 3)
+            try:
+                result = self.detector.classify_window(list(self.window))
+            except (ValueError, OverflowError, FloatingPointError, TypeError):
+                # Fail closed for this decision: keep the previous valid
+                # state/score rather than corrupting the snapshot or crashing
+                # the receiver loop.  The next decision retries normally.
+                self.detector.events.clear()
+                return True
+            score = _finite_score(result.anomaly_score)
+            if score is None:
+                self.detector.events.clear()
+                return True
+            f = result.features
+            self.score = round(score, 3)
+            # Bounded, finite diagnostic context so a 3 AM false-alert review
+            # can see why a window classified as it did (never raw inputs).
+            self.diagnostics = {
+                "step_change": round(float(f.step_change), 4),
+                "motion_energy": round(float(f.motion_energy), 5),
+                "relative_variance": round(float(f.relative_variance), 5),
+                "rssi_shift_db": round(float(result.rssi_shift_db), 2),
+                "mean_shift": round(float(result.mean_shift), 4),
+                "anomaly_score": round(score, 3),
+                "board_timestamp": round(float(self.last_timestamp or 0.0), 3),
+            }
             self.state = result.classification.value
             self.detector.events.clear()
         return True
@@ -112,10 +152,17 @@ class RoomMonitor:
     """
 
     def __init__(self, devices: list[Device], source: str = "esp32",
-                 on_event=None, started_at: float | None = None):
+                 on_event=None, started_at: float | None = None,
+                 expected_peers: dict[str, str] | None = None):
         self.sensors = {d.id: Sensor(d) for d in devices}
         if not devices or len(self.sensors) != len(devices):
             raise ValueError("Each sensor needs a distinct device ID")
+        if expected_peers:
+            unknown = set(expected_peers) - set(self.sensors)
+            if unknown:
+                raise ValueError(f"expected peer for unknown device(s): {sorted(unknown)}")
+            for device_id, peer in expected_peers.items():
+                self.sensors[device_id].expected_peer = peer
         self.source = source
         self.rejected = 0
         self.events: deque[dict] = deque(maxlen=100)
@@ -128,13 +175,19 @@ class RoomMonitor:
     def _record(self, sensor: Sensor, now: float, kind: str = "detection",
                 previous: str | None = None) -> None:
         event = dict(**asdict(sensor.device), source=self.source, kind=kind,
-                     state=sensor.state, score=sensor.score, at=now,
+                     state=sensor.state, score=_finite_score(sensor.score), at=now,
                      connection_state=sensor.connection.state,
                      previous_state=previous,
-                     frames_per_second=sensor.connection.frames_per_second(now))
+                     frames_per_second=sensor.connection.frames_per_second(now),
+                     diagnostics=(dict(sensor.diagnostics)
+                                  if kind == "detection" and sensor.diagnostics
+                                  else None))
         self.events.appendleft(event)
         if self.on_event is not None:
-            self.on_event(event)
+            try:
+                self.on_event(event)
+            except Exception as exc:  # a broken notifier must never stop monitoring
+                logging.warning("event callback failed: %s", type(exc).__name__)
 
     def _evaluate_connection(self, sensor: Sensor, now: float) -> None:
         """Advance the connection state machine; log every transition."""
@@ -179,7 +232,8 @@ class RoomMonitor:
                 self._expire(sensor, now)
                 age = None if sensor.last_seen is None else round(max(0, now - sensor.last_seen), 1)
                 devices.append(dict(**asdict(sensor.device), state=sensor.state, age=age,
-                                    score=sensor.score, rssi=sensor.rssi, frames=sensor.received,
+                                    score=_finite_score(sensor.score), rssi=sensor.rssi,
+                                    frames=sensor.received,
                                     calibrated=sensor.detector.is_calibrated,
                                     buffered=len(sensor.window),
                                     **sensor.connection.describe(now)))

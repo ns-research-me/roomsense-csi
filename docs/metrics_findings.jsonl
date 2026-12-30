@@ -1,0 +1,10 @@
+{"id": "R6-01", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "game-day calendar missing"}
+{"id": "R6-02", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "framework mapping missing"}
+{"id": "R6-03", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "metrics/KPIs not instrumented"}
+{"id": "R6-04", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "incident runbooks/automated triggers missing"}
+{"id": "R6-05", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "hardware graduation campaign/tooling missing"}
+{"id": "R6-06", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "multi-room scale evidence missing"}
+{"id": "R6-07", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "living risk register missing"}
+{"id": "R6-08", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "cold-reproducible handoff bundle missing"}
+{"id": "R6-09", "opened_at": "2026-12-24T20:50:00+02:00", "fixed_at": "2026-12-24T21:06:00+02:00", "class": "Maintainability / process", "summary": "quarterly procedure did not surface risk register/metrics/framework"}
+{"id": "R6-10", "opened_at": "2026-12-25T19:00:00+02:00", "fixed_at": "2026-12-25T19:35:00+02:00", "class": "Maintainability / process", "summary": "penetration depth gap (no live end-to-end pen test; payload families flat)"}

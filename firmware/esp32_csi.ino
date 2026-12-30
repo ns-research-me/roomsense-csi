@@ -10,10 +10,15 @@
 #include "esp_timer.h"
 #include "frame_json.h"
 
+// Fail closed: a real build must use the gitignored local config.  Defining
+// CSI_ALLOW_PLACEHOLDER_CONFIG is an explicit compile-only/test escape hatch
+// (for CI smoke builds); it is never enabled by default.
 #if __has_include("csi_local_config.h")
 #include "csi_local_config.h"
-#else
+#elif defined(CSI_ALLOW_PLACEHOLDER_CONFIG)
 #include "config.example.h"
+#else
+#error "Missing firmware/csi_local_config.h: copy config.example.h to csi_local_config.h and set DEVICE_ID, WiFi credentials, RECEIVER_IP, RECEIVER_PORT and FRAME_AUTH_KEY (or define CSI_ALLOW_PLACEHOLDER_CONFIG for a compile-only placeholder build)."
 #endif
 
 static WiFiUDP udp;
@@ -70,7 +75,8 @@ void loop() {
   Capture frame;
   if (xQueueReceive(captures, &frame, portMAX_DELAY) != pdTRUE) return;
   static char json[UDP_PAYLOAD_LIMIT + 1];
-  const size_t length = encodeFrame(frame, json, sizeof(json), DEVICE_ID);
+  const size_t length = encodeFrame(frame, json, sizeof(json), DEVICE_ID,
+                                    FRAME_AUTH_KEY);
   if (!length || !udp.beginPacket(RECEIVER_IP, RECEIVER_PORT) ||
       udp.write(reinterpret_cast<const uint8_t*>(json), length) != length ||
       !udp.endPacket()) {

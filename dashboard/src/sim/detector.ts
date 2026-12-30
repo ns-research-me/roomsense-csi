@@ -43,6 +43,13 @@ export const THRESHOLDS = {
   presenceOffset: 0.05,
   /** Dropout fraction at/above which the device itself is faulty. */
   deviceDropout: 0.12,
+  /** Static jump + RSSI rise signature of a hardware/AP change (no dropout). */
+  deviceRssiRise: 3.5,
+  deviceStaticOffset: 0.08,
+  /** Motion reference interval and score weights (see rawScore comment). */
+  referenceDt: 0.05,
+  scoreStaticWeight: 2.5,
+  scoreMotionWeight: 4.75,
 } as const;
 
 /** Seconds a candidate classification must persist before it takes over. */
@@ -63,6 +70,9 @@ export class Detector {
   private motionEnergy = 0;
   private dropoutFraction = 0;
   private score = 0;
+  /** Baseline RSSI learned from the empty-room frames after construction/calibration. */
+  private rssiBaseline: number | null = null;
+  private rssiRise = 0;
 
   private classification: Classification = 'empty';
   private candidate: Classification = 'empty';
@@ -83,6 +93,8 @@ export class Detector {
     this.dropoutFraction = 0;
     this.candidate = this.classification;
     this.score = 0;
+    this.rssiBaseline = null;
+    this.rssiRise = 0;
   }
 
   acknowledgeAlert(): void {
@@ -95,6 +107,8 @@ export class Detector {
 
   /** Feed one frame; returns the current detection state. */
   update(frame: CsiFrame, dt: number): DetectionResult {
+    // Irrational/zero/negative caller dt must not poison EMA or normalisation.
+    const step = Math.max(1 / 240, Math.min(2, Number.isFinite(dt) ? dt : 1 / 15));
     const a = frame.amplitudes;
     let devSq = 0;
     let diffSq = 0;
@@ -113,20 +127,35 @@ export class Detector {
     this.prev = Float32Array.from(a);
 
     const rawOffset = Math.sqrt(devSq / SUBCARRIERS);
-    const rawMotion = Math.sqrt(diffSq / SUBCARRIERS);
+    // Normalise frame-to-frame motion to the 20 Hz reference interval so a
+    // skipped/late frame (packet loss, jitter) does not look like intrusion.
+    const dtScale = Math.max(0.5, Math.min(4, step / THRESHOLDS.referenceDt));
+    const rawMotion = Math.sqrt(diffSq / SUBCARRIERS) / dtScale;
     const rawDropout = dropouts / SUBCARRIERS;
+    // Empty-room RSSI reference learned from the first frame after
+    // construction/calibration and kept fixed (the pre-roll supplies many
+    // empty-room frames).  Python's device-anomaly signature is a static jump
+    // with a sustained RSSI rise (no dropout); adapting the reference toward
+    // the anomaly would make the rise decay and misclassify it as presence.
+    if (this.rssiBaseline === null) this.rssiBaseline = frame.rssi;
+    this.rssiRise = frame.rssi - this.rssiBaseline;
 
     // Frame-rate independent EMA smoothing.
     const ema = (prev: number, raw: number, tau: number) =>
-      prev + (raw - prev) * (1 - Math.exp(-dt / tau));
+      prev + (raw - prev) * (1 - Math.exp(-step / tau));
     this.staticOffset = ema(this.staticOffset, rawOffset, 0.35);
     this.motionEnergy = ema(this.motionEnergy, rawMotion, 0.3);
     this.dropoutFraction = ema(this.dropoutFraction, rawDropout, 0.25);
 
     // Saturating score: small deviations stay near 0, large ones approach
     // 100 without needing an arbitrary cap.
+    // Weights calibrated across simulator seeds so the recorded Python
+    // simulator's intrusion onset (weaker than this dashboard's own tuning
+    // model) crosses the documented 70 threshold, while steady walking and
+    // still presence remain below it.
     const rawScore =
-      100 * (1 - Math.exp(-(2.2 * this.staticOffset + 3.0 * this.motionEnergy)));
+      100 * (1 - Math.exp(-(THRESHOLDS.scoreStaticWeight * this.staticOffset
+        + THRESHOLDS.scoreMotionWeight * this.motionEnergy)));
     this.score = ema(this.score, rawScore, 0.25);
 
     const candidate = this.classify();
@@ -157,6 +186,10 @@ export class Detector {
   private classify(): Classification {
     // Hardware fault first: a dead radio must never look like an intruder.
     if (this.dropoutFraction >= THRESHOLDS.deviceDropout) return 'device-anomaly';
+    // Static jump + strong signal rise, without motion: device/AP change.
+    if (this.rssiRise >= THRESHOLDS.deviceRssiRise
+        && this.staticOffset >= THRESHOLDS.deviceStaticOffset
+        && this.motionEnergy < THRESHOLDS.movementMotion) return 'device-anomaly';
     if (this.score >= THRESHOLDS.intrusionScore) return 'intrusion';
     if (this.motionEnergy >= THRESHOLDS.movementMotion) return 'movement';
     if (this.staticOffset >= THRESHOLDS.presenceOffset) return 'presence';

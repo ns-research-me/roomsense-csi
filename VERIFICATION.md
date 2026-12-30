@@ -64,7 +64,7 @@ Acceptable classifications: entry = movement or intrusion_alert; intrusion segme
 | 5:43 (343.9s) | empty | 0.67 | empty |
 | 7:31 (451.9s) | movement | 1.381 | intrusion |
 | 7:32 (452.4s) | intrusion_alert | 2.358 | intrusion |
-| 7:34 (454.4s) | movement | 6.535 | intrusion |
+| 7:34 (454.9s) | movement | 7.312 | intrusion |
 | 8:33 (514.0s) | empty | 0.54 | empty |
 | 9:01 (542.0s) | presence_still | 2.445 | device anomaly |
 | 9:02 (542.5s) | movement | 7.812 | device anomaly |

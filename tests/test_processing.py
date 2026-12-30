@@ -44,6 +44,14 @@ class TestProcessing(unittest.TestCase):
         self.assertLess(np.ptp(cleaned), 1.0)
         np.testing.assert_allclose(cleaned[0], cleaned[1])
 
+    def test_remove_outliers_short_window_returns_unchanged_copy(self):
+        # Windows shorter than 4 frames must pass through untouched (no median
+        # clipping); this guards the early-return boundary in remove_outliers.
+        amp = np.array([[1.0, 2.0], [3.0, 4.0], [10.0, 20.0]])
+        out = remove_outliers(amp, n_mad=0.0)
+        np.testing.assert_array_equal(out, amp)
+        self.assertIsNot(out, amp)
+
     def test_remove_outliers_clips_spikes_not_signal(self):
         rng = np.random.default_rng(0)
         amp = 20.0 + rng.normal(0, 0.3, size=(100, 64))

@@ -13,50 +13,12 @@
  * Deep link: ?mode=replay&t=453 opens paused at the intrusion alert.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-
-interface Decision {
-  t: number;
-  classification: string;
-  anomaly_score: number;
-  mean_shift: number;
-  rssi_shift_db: number;
-  confidence: number;
-  features: {
-    relative_variance: number;
-    motion_energy: number;
-    step_change: number;
-    breathing_band_ratio: number;
-    motion_band_ratio: number;
-    dominant_frequency_hz: number;
-    mean_rssi: number;
-  };
-  ground_truth: string;
-  amplitudes: number[];
-}
-
-interface ReplayData {
-  label: string;
-  honesty: string;
-  seed: number;
-  duration_s: number;
-  calibration_s: number;
-  baseline_mean_amplitude: number[];
-  ground_truth_segments: {
-    start_s: number; end_s: number; ground_truth: string;
-  }[];
-  ground_truth_events: { t: number; event: string }[];
-  detection_events: {
-    t: number; classification: string; anomaly_score: number;
-    ground_truth: string;
-  }[];
-  metrics_summary: {
-    overall_accuracy_all: number;
-    quiet_decisions_scored: number;
-    overall_accuracy_grace_excluded: number;
-    false_alerts_quiet: number;
-  };
-  decisions: Decision[];
-}
+import {
+  parseReplayData,
+  ReplayValidationError,
+  type Decision,
+  type ReplayData,
+} from '../sim/replay';
 
 const CLASS_COLORS: Record<string, string> = {
   empty: '#64748b',
@@ -98,13 +60,21 @@ export default function ReplayPanel() {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
-      .then((run: ReplayData) => {
-        setTime((t) => Math.min(t, run.duration_s));
-        setData(run);
+      .then((run: unknown) => {
+        // Fail closed on malformed/wrong-typed/oversized replay data instead
+        // of crashing React or a canvas effect mid-render.
+        const parsed = parseReplayData(run);
+        setTime((t) => Math.min(t, parsed.duration_s));
+        setData(parsed);
       })
-      .catch((e) => setError(
-        `Could not load replay-run.json (${e.message}). ` +
-        'Run python3 verify_simulation.py in the project root to generate it.'));
+      .catch((e: unknown) => {
+        const detail = e instanceof ReplayValidationError
+          ? `invalid replay data: ${e.message}`
+          : e instanceof Error ? e.message.slice(0, 160) : 'unknown error';
+        setError(
+          `Could not load replay-run.json (${detail}). ` +
+          'Run python3 verify_simulation.py in the project root to generate it.');
+      });
   }, []);
 
   useEffect(() => {
@@ -146,7 +116,12 @@ export default function ReplayPanel() {
     const H = canvas.height;
     ctx.fillStyle = '#eef1f6';
     ctx.fillRect(0, 0, W, H);
-    const rows = data.decisions.filter((d) => d.t <= time && d.t > time - 60);
+    // Validated data may legally contain up to 20k decisions; only the last
+    // 120 fit the 60 s canvas (2 decisions/s). Slice so a dense file cannot
+    // trigger millions of canvas fillRect calls in one effect.
+    const rows = data.decisions
+      .filter((d) => d.t <= time && d.t > time - 60)
+      .slice(-120);
     if (!rows.length) return;
     const cw = W / 120; // 60 s at 2 decisions/s
     const ch = H / 64;
@@ -170,7 +145,7 @@ export default function ReplayPanel() {
     const W = canvas.width;
     const H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-    const peak = Math.max(...data.decisions.map((d) => d.anomaly_score)) * 1.1;
+    const peak = Math.max(1, ...data.decisions.map((d) => d.anomaly_score)) * 1.1;
     const x = (t: number) => (t / data.duration_s) * W;
     const y = (s: number) => H - 14 - (s / peak) * (H - 28);
     for (const seg of data.ground_truth_segments) {

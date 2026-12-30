@@ -1,0 +1,12 @@
+# Gitleaks configuration: extend the default rules and allow only the two
+# synthetic HMAC test keys used by firmware/receiver regression fixtures.
+# Real credentials must never be committed; see SECURITY.md.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test-only HMAC material in firmware/receiver test fixtures"
+regexes = [
+  '''k7Qm2Zx9Lp4Rt8Vw3Ny6Bc1Df5Gh0Jk2''',
+  '''Zt4Wm8Qp2Xr6Yv0Nc3Bh7Lj1Sd5Fg9Ha''',
+]

@@ -8,10 +8,18 @@ only physical-layer channel measurements (amplitude/phase per subcarrier).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
 from .simulator import CSIFrame
+
+
+def _finite_float(value: float, label: str) -> float:
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite feature: {label}")
+    return value
 
 
 def frames_to_arrays(frames: list[CSIFrame]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -21,12 +29,14 @@ def frames_to_arrays(frames: list[CSIFrame]) -> tuple[np.ndarray, np.ndarray, np
     widths = {f.n_subcarriers for f in frames}
     if len(widths) != 1:
         raise ValueError(f"inconsistent subcarrier counts: {sorted(widths)}")
-    return (
-        np.array([f.timestamp for f in frames], dtype=float),
-        np.stack([f.amplitudes for f in frames]),
-        np.stack([f.phases for f in frames]),
-        np.array([f.rssi for f in frames], dtype=float),
-    )
+    timestamps = np.array([f.timestamp for f in frames], dtype=float)
+    amplitudes = np.stack([f.amplitudes for f in frames])
+    phases = np.stack([f.phases for f in frames])
+    rssi = np.array([f.rssi for f in frames], dtype=float)
+    if not (np.isfinite(timestamps).all() and np.isfinite(amplitudes).all()
+            and np.isfinite(phases).all() and np.isfinite(rssi).all()):
+        raise ValueError("frames contain non-finite measurements")
+    return timestamps, amplitudes, phases, rssi
 
 
 def sanitize_phase(phases: np.ndarray) -> np.ndarray:
@@ -41,8 +51,17 @@ def sanitize_phase(phases: np.ndarray) -> np.ndarray:
     if phases.ndim == 1:
         phases = phases[None, :]
         squeeze = True
-    else:
+    elif phases.ndim == 2:
         squeeze = False
+    else:
+        raise ValueError("phases must be a 1-D or 2-D array")
+    if phases.shape[0] == 0 or phases.shape[1] == 0:
+        raise ValueError("phases must be non-empty")
+    if not np.isfinite(phases).all():
+        raise ValueError("phases must be finite")
+    # Physically phases are wrapped to (-pi, pi]. Wrapping first bounds every
+    # intermediate even when a caller supplies huge finite values.
+    phases = (phases + np.pi) % (2.0 * np.pi) - np.pi
     unwrapped = np.unwrap(phases, axis=1)
     k = np.arange(phases.shape[1], dtype=float)
     k_centred = k - k.mean()
@@ -51,6 +70,8 @@ def sanitize_phase(phases: np.ndarray) -> np.ndarray:
     slope = (unwrapped @ k_centred) / denom
     intercept = unwrapped.mean(axis=1)
     cleaned = unwrapped - (intercept[:, None] + slope[:, None] * k_centred[None, :])
+    if not np.isfinite(cleaned).all():
+        raise ValueError("phase sanitisation produced a non-finite value")
     return cleaned[0] if squeeze else cleaned
 
 
@@ -62,6 +83,10 @@ def remove_outliers(amplitudes: np.ndarray, n_mad: float = 6.0) -> np.ndarray:
     itself and survive; single-frame spikes do not.
     """
     amp = np.asarray(amplitudes, dtype=float)
+    if amp.ndim != 2 or amp.shape[0] == 0 or amp.shape[1] == 0:
+        raise ValueError("amplitudes must be a non-empty 2-D array")
+    if not np.isfinite(amp).all():
+        raise ValueError("amplitudes must be finite")
     if amp.shape[0] < 4:
         return amp.copy()
     median = np.median(amp, axis=0)
@@ -78,6 +103,10 @@ def remove_outliers(amplitudes: np.ndarray, n_mad: float = 6.0) -> np.ndarray:
 def normalize_amplitudes(amplitudes: np.ndarray) -> np.ndarray:
     """Scale each frame by its mean amplitude (removes overall gain drift)."""
     amp = np.asarray(amplitudes, dtype=float)
+    if amp.ndim != 2 or amp.shape[0] == 0 or amp.shape[1] == 0:
+        raise ValueError("amplitudes must be a non-empty 2-D array")
+    if not np.isfinite(amp).all():
+        raise ValueError("amplitudes must be finite")
     mean = amp.mean(axis=1, keepdims=True)
     mean = np.where(mean == 0.0, 1.0, mean)
     return amp / mean
@@ -115,7 +144,7 @@ class WindowFeatures:
 
 def _band_ratio(power: np.ndarray, freqs: np.ndarray, lo: float, hi: float) -> float:
     total = float(power.sum())
-    if total <= 0.0:
+    if not math.isfinite(total) or total <= 0.0:
         return 0.0
     mask = (freqs >= lo) & (freqs < hi)
     return float(power[mask].sum() / total)
@@ -131,14 +160,18 @@ def extract_features(frames: list[CSIFrame]) -> WindowFeatures:
     sample_rate = (n - 1) / duration if duration > 0 else 0.0
 
     mean_amp = amplitudes.mean(axis=0)
-    scale = float(np.mean(mean_amp ** 2)) or 1.0
+    # A silent room (all-zero amplitudes) must yield finite features, not
+    # 0/0 or inf. Validated frames are bounded, so scale cannot overflow.
+    scale = float(np.mean(mean_amp ** 2))
+    if not math.isfinite(scale) or scale <= 0.0:
+        scale = 1.0
 
     variance = amplitudes.var(axis=0)
-    relative_variance = float(variance.mean() / scale)
+    relative_variance = _finite_float(variance.mean() / scale, "relative_variance")
 
     if n > 1:
         diffs = np.diff(amplitudes, axis=0)
-        motion_energy = float(np.mean(diffs ** 2) / scale)
+        motion_energy = _finite_float(np.mean(diffs ** 2) / scale, "motion_energy")
     else:
         motion_energy = 0.0
 
@@ -187,22 +220,27 @@ def extract_features(frames: list[CSIFrame]) -> WindowFeatures:
     step_change = float(np.sqrt(np.mean((last_mean - first_mean) ** 2))
                         / (np.sqrt(scale) or 1.0))
 
-    phase_std = float(sanitize_phase(phases).std(axis=0).mean())
+    phase_std = _finite_float(sanitize_phase(phases).std(axis=0).mean(), "phase_std")
 
-    return WindowFeatures(
+    features = WindowFeatures(
         n_frames=n,
-        duration_s=duration,
-        sample_rate_hz=float(sample_rate),
+        duration_s=_finite_float(duration, "duration_s"),
+        sample_rate_hz=_finite_float(sample_rate, "sample_rate_hz"),
         mean_amplitude=mean_amp,
-        mean_rssi=float(rssi.mean()),
+        mean_rssi=_finite_float(rssi.mean(), "mean_rssi"),
         relative_variance=relative_variance,
         motion_energy=motion_energy,
-        adjacent_correlation=adjacent_correlation,
-        breathing_band_ratio=breathing,
-        motion_band_ratio=motion_band,
-        dominant_frequency_hz=dominant,
-        step_change=step_change,
+        adjacent_correlation=_finite_float(adjacent_correlation, "adjacent_correlation"),
+        breathing_band_ratio=_finite_float(breathing, "breathing_band_ratio"),
+        motion_band_ratio=_finite_float(motion_band, "motion_band_ratio"),
+        dominant_frequency_hz=_finite_float(dominant, "dominant_frequency_hz"),
+        step_change=_finite_float(step_change, "step_change"),
         first_quarter_mean_amplitude=first_mean,
         last_quarter_mean_amplitude=last_mean,
         phase_std=phase_std,
     )
+    if not (np.isfinite(features.mean_amplitude).all()
+            and np.isfinite(features.first_quarter_mean_amplitude).all()
+            and np.isfinite(features.last_quarter_mean_amplitude).all()):
+        raise ValueError("non-finite amplitude feature")
+    return features

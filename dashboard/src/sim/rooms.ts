@@ -5,30 +5,30 @@ import type { DetectionResult, ScenarioId } from './types';
 import { HISTORY_FRAMES, type StreamHistory } from '../components/charts';
 import { STATUS_META, type LogEvent } from '../components/panels';
 import { CONNECTION_META, type ConnectionState } from '../components/connection';
+import { validate } from './validation';
 import defaults from './defaults.json';
+export { validate } from './validation';
 
 export const FPS = 15;
 export const CALIBRATION_SECONDS = 3;
+export const MAX_DASHBOARD_DEVICES = 64;
 const STORAGE_KEY = 'csi.devices.v1';
 export interface Device { id: string; room: string; name: string }
 type Log = (d: Device, message: string, kind?: LogEvent['kind'], color?: string) => void;
 
-export function validate(d: Device, others: Device[]) {
-  if (!/^[a-zA-Z0-9_-]{1,32}$/.test(d.id)) return 'Use 1–32 letters, digits, dashes or underscores for the ID.';
-  if (others.some(o => o.id.toLowerCase() === d.id.toLowerCase())) return 'That device ID is already in use.';
-  if (![d.room, d.name].every(x => x.trim() && x.length <= 48 && !/[\p{C}]/u.test(x)))
-    return 'Enter a room and device name of up to 48 characters each.';
-  return '';
-}
-
 function savedDevices(): Device[] {
   try {
     const all = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-    if (Array.isArray(all) && all.length && all.every((d, i) =>
-      d && [d.name, d.room, d.id].every(x => typeof x === 'string') && !validate(d, all.slice(0, i))
-    )) return all;
+    if (Array.isArray(all) && all.length && all.length <= MAX_DASHBOARD_DEVICES
+        && all.every((d, i) =>
+          d && [d.name, d.room, d.id].every(x => typeof x === 'string')
+          && !validate(d, all.slice(0, i)))) {
+      // Rebuild only known fields: extra localStorage properties must not be
+      // re-exported into rooms.json or retained in runtime objects.
+      return all.map((d: Device) => ({ id: d.id, name: d.name, room: d.room }));
+    }
   } catch { /* Browser storage may be disabled for local files. */ }
-  return defaults;
+  return defaults.map(d => ({ ...d }));
 }
 
 const scenarios: Record<ScenarioId, string> = {
@@ -134,7 +134,7 @@ export class Sensor {
 
 // Mutate simulations only on ticks and user actions. One timer advances all
 // sensors, including those whose detailed charts are currently hidden.
-class Site {
+export class Site {
   sensors: Sensor[];
   events: LogEvent[] = [];
   activeId: string;
@@ -171,6 +171,7 @@ class Site {
 
   configure(d: Device, previous?: Sensor) {
     if (!previous) {
+      if (this.sensors.length >= MAX_DASHBOARD_DEVICES) return;
       this.sensors.push(new Sensor(d));
       this.log(d, 'Device added.');
     } else if (previous.config.room !== d.room) {
@@ -245,4 +246,4 @@ export function useSite(running: boolean) {
   }, [running, site]);
   return { site, redraw };
 }
-export type { Site };
+

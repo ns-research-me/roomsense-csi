@@ -38,6 +38,35 @@ N_SUBCARRIERS = 64
 DEFAULT_SAMPLE_RATE_HZ = 20.0
 DEVICE_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 
+# Wire/DSP safety bounds.  Validated frames can never overflow the float64
+# feature math (largest intermediate is O(1e12 * 256)); values outside these
+# ranges are rejected at the trust boundary instead of producing inf/NaN.
+MAX_SUBCARRIERS = 256
+MAX_AMPLITUDE = 1e6
+MAX_ABS_PHASE = 1e6
+MAX_ABS_RSSI = 1000.0
+MAX_ABS_TIMESTAMP = 1e15
+
+
+def _wire_number(data: dict, key: str) -> float:
+    """Strictly accept a JSON number (not a bool or numeric string)."""
+    value = data[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{key} must be a number")
+    return float(value)
+
+
+def _wire_vector(data: dict, key: str) -> np.ndarray:
+    """Strictly accept a bounded JSON array of numbers."""
+    value = data[key]
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"{key} must be an array of numbers")
+    if not 1 <= len(value) <= MAX_SUBCARRIERS:
+        raise ValueError(f"{key} must contain 1..{MAX_SUBCARRIERS} numbers")
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in value):
+        raise TypeError(f"{key} must contain only numbers")
+    return np.asarray([float(x) for x in value], dtype=float)
+
 
 class Scenario(str, Enum):
     EMPTY_ROOM = "empty_room"
@@ -78,11 +107,22 @@ class CSIFrame:
             raise ValueError("amplitudes and phases must have the same shape")
         if self.amplitudes.ndim != 1 or self.amplitudes.size == 0:
             raise ValueError("amplitudes/phases must be non-empty 1-D arrays")
+        if self.amplitudes.size > MAX_SUBCARRIERS:
+            raise ValueError(f"at most {MAX_SUBCARRIERS} subcarriers are supported")
         if not (np.isfinite(self.timestamp) and np.isfinite(self.rssi)
                 and np.isfinite(self.amplitudes).all() and np.isfinite(self.phases).all()):
             raise ValueError("CSI measurements must be finite")
         if (self.amplitudes < 0).any():
             raise ValueError("amplitudes must be non-negative")
+        # Keep every downstream float64 operation far away from overflow/NaN.
+        if abs(self.timestamp) > MAX_ABS_TIMESTAMP:
+            raise ValueError("timestamp out of range")
+        if abs(self.rssi) > MAX_ABS_RSSI:
+            raise ValueError("rssi out of range")
+        if (self.amplitudes > MAX_AMPLITUDE).any():
+            raise ValueError("amplitude out of range")
+        if (np.abs(self.phases) > MAX_ABS_PHASE).any():
+            raise ValueError("phase out of range")
 
     @property
     def n_subcarriers(self) -> int:
@@ -100,11 +140,16 @@ class CSIFrame:
 
     @classmethod
     def from_dict(cls, data: dict, source: str | None = None) -> "CSIFrame":
+        """Build a frame from parsed JSON, rejecting type confusion.
+
+        ``float("1.5")`` and ``float(True)`` are valid Python but not valid
+        CSI wire numbers, so numeric fields are checked strictly here.
+        """
         return cls(
-            timestamp=float(data["timestamp"]),
-            amplitudes=np.asarray(data["amplitudes"], dtype=float),
-            phases=np.asarray(data["phases"], dtype=float),
-            rssi=float(data["rssi"]),
+            timestamp=_wire_number(data, "timestamp"),
+            amplitudes=_wire_vector(data, "amplitudes"),
+            phases=_wire_vector(data, "phases"),
+            rssi=_wire_number(data, "rssi"),
             source=source if source is not None else str(data.get("source", "unknown")),
             device_id=data.get("device_id"),
         )
@@ -141,6 +186,19 @@ class CSISimulator:
     _device_phase_shift: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if isinstance(self.n_subcarriers, bool) or not isinstance(self.n_subcarriers, int):
+            raise ValueError("n_subcarriers must be an integer")
+        if not 1 <= self.n_subcarriers <= MAX_SUBCARRIERS:
+            raise ValueError(f"n_subcarriers must be in 1..{MAX_SUBCARRIERS}")
+        if (isinstance(self.sample_rate_hz, bool)
+                or not isinstance(self.sample_rate_hz, (int, float))
+                or not np.isfinite(self.sample_rate_hz) or self.sample_rate_hz <= 0):
+            raise ValueError("sample_rate_hz must be a positive finite number")
+        for name, value in (("noise_sigma", self.noise_sigma),
+                            ("phase_noise_sigma", self.phase_noise_sigma)):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not np.isfinite(value) or value < 0):
+                raise ValueError(f"{name} must be a non-negative finite number")
         rng = np.random.default_rng(self.seed)
         k = np.arange(self.n_subcarriers)
         x = k / max(self.n_subcarriers - 1, 1)  # 0..1 across the band
@@ -191,6 +249,12 @@ class CSISimulator:
         calibrated baseline stays valid.
         """
         scenario = Scenario(scenario)
+        if (isinstance(duration_s, bool) or not isinstance(duration_s, (int, float))
+                or not np.isfinite(duration_s) or not 0 < duration_s <= 3600):
+            raise ValueError("duration_s must be finite and in (0, 3600]")
+        if (isinstance(seed_offset, bool) or not isinstance(seed_offset, int)
+                or not 0 <= seed_offset <= 10_000_000):
+            raise ValueError("seed_offset must be an integer in 0..10,000,000")
         n = max(1, int(round(duration_s * self.sample_rate_hz)))
         # Stable per-scenario stream (never hash(): str hashing is salted).
         rng = np.random.default_rng(

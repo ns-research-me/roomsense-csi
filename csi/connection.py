@@ -71,7 +71,9 @@ class ConnectionTracker:
     session_started_at: float | None = None
     session_frames: int = 0
     reconnects: int = 0
-    arrivals: deque[float] = field(default_factory=deque)
+    # Bounded even if a direct library caller feeds a burst at one timestamp
+    # without the receiver's ingress limiter. 4096 covers >5 s at 800 fps.
+    arrivals: deque[float] = field(default_factory=lambda: deque(maxlen=4096))
 
     def _set(self, state: str, now: float, since: float | None = None) -> bool:
         if state == self.state:
@@ -112,14 +114,19 @@ class ConnectionTracker:
             self.arrivals.popleft()
 
     def frames_per_second(self, now: float) -> float | None:
-        """Trailing arrival rate, or None while it is too early to tell."""
+        """Trailing arrival rate, or None while it is too early/clock moved back.
+
+        Arrivals after ``now`` (possible if a test harness or clock jump moves
+        local time backwards) are excluded so the rate never counts "future"
+        frames or divides by a non-positive span.
+        """
         if self.session_started_at is None or self.last_frame_at is None:
             return None
         self._prune(now)
-        recent = [t for t in self.arrivals if t > now - FPS_WINDOW_SECONDS]
         span = min(FPS_WINDOW_SECONDS, now - self.session_started_at)
         if span < 0.5:
             return None
+        recent = [t for t in self.arrivals if now - FPS_WINDOW_SECONDS < t <= now]
         return round(len(recent) / span, 1)
 
     def evaluate(self, now: float, *, calibrated: bool,
@@ -138,40 +145,43 @@ class ConnectionTracker:
                 return self._set(CALIBRATING, now)
             if not window_ready:
                 return False  # reconnected board refilling its window
-            return self._set(self._live_or_degraded(age), now)
+            return self._set(self._live_or_degraded(age, now), now)
         if self.state == CALIBRATING:
             if calibrated and window_ready:
-                return self._set(self._live_or_degraded(age), now)
+                return self._set(self._live_or_degraded(age, now), now)
             return False
         if self.state == CONNECTED_LIVE:
             if age > DEGRADED_GAP_SECONDS:
                 return self._set(DEGRADED, now,
                                  since=self.last_frame_at + DEGRADED_GAP_SECONDS)
-            if self._slow():
+            if self._slow(now):
                 return self._set(DEGRADED, now)
             return False
         if self.state == DEGRADED:
-            if age <= RECOVER_GAP_SECONDS and self._healthy():
+            if age <= RECOVER_GAP_SECONDS and self._healthy(now):
                 return self._set(CONNECTED_LIVE, now)
             return False
         return False
 
-    def _recent_gaps(self) -> list[float]:
-        times = list(self.arrivals)[-6:]
+    def _recent_gaps(self, now: float | None = None) -> list[float]:
+        times = list(self.arrivals)
+        if now is not None:
+            times = [t for t in times if t <= now]
+        times = times[-6:]
         return [b - a for a, b in zip(times, times[1:])]
 
-    def _slow(self) -> bool:
-        gaps = self._recent_gaps()
+    def _slow(self, now: float | None = None) -> bool:
+        gaps = self._recent_gaps(now)
         if len(gaps) < 3:
             return False
         return sorted(gaps)[len(gaps) // 2] > DEGRADED_GAP_MEDIAN
 
-    def _healthy(self) -> bool:
-        gaps = self._recent_gaps()
+    def _healthy(self, now: float | None = None) -> bool:
+        gaps = self._recent_gaps(now)
         return len(gaps) >= 3 and max(gaps) <= RECOVER_GAP_MEDIAN
 
-    def _live_or_degraded(self, age: float) -> str:
-        if age > DEGRADED_GAP_SECONDS or self._slow():
+    def _live_or_degraded(self, age: float, now: float | None = None) -> str:
+        if age > DEGRADED_GAP_SECONDS or self._slow(now):
             return DEGRADED
         return CONNECTED_LIVE
 

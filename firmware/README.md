@@ -8,14 +8,33 @@ capture rate, packet loss and detection accuracy remain unverified.
 ## Configuration and build
 
 Copy `config.example.h` to `csi_local_config.h` in this directory.
-Set the WiFi credentials, local receiver address and a distinct `DEVICE_ID`
-in that copy. Existing single-device headers need the new ID field.
+Set the WiFi credentials, local receiver address, a distinct `DEVICE_ID`,
+and `FRAME_AUTH_KEY` in that copy. Existing headers also need
+`FRAME_AUTH_KEY` (an empty key sends unsigned frames, which a fail-closed
+receiver rejects unless started with `--allow-unauthenticated-udp`).
 For example, set `static const char* DEVICE_ID = "CSI-02";` for the
 Kitchen sensor in the sample map. Use 1–32 ASCII letters, numbers,
 underscores or hyphens. Configure every board with the same receiver
 address and port. Match IDs exactly to the exported `rooms.json`.
-The repository ignores the local header. Keep credentials and compiled
-images private. Builds without that header use placeholder values.
+The repository ignores the local header. Keep credentials, keys and compiled
+images private. **Builds without `csi_local_config.h` now fail with an
+`#error`** instead of silently using the example identity/placeholder WiFi;
+`-DCSI_ALLOW_PLACEHOLDER_CONFIG` is an explicit compile-only escape hatch
+(for example `PLATFORMIO_BUILD_FLAGS="-DCSI_ALLOW_PLACEHOLDER_CONFIG" pio run -d firmware`).
+
+`FRAME_AUTH_KEY` must be 16..256 printable characters and match the receiver's
+gitignored `auth-keys.json` entry for this `DEVICE_ID`:
+
+```json
+{"CSI-02": {"key": "<same random key>", "peer": "192.168.1.50"}}
+```
+
+With a key configured, every datagram ends with
+`,"auth":"<64 lowercase hex>"`, an HMAC-SHA256 over the exact unsigned JSON
+bytes. The receiver rejects missing, altered, old-format or wrong-key frames.
+A compiled image embeds the key; protect the board and firmware binary
+accordingly. The key protects integrity/authenticity, not confidentiality:
+UDP frames remain plaintext on the LAN.
 
 From the project root, with PlatformIO installed, run
 
@@ -48,11 +67,15 @@ python3 rooms.py            # live ESP32 input is the default (UDP 5500)
 ```
 
 Open the printed local address. The console reports waiting → connected →
-calibrating → live; each sensor needs 200 empty-room frames to calibrate. The receiver accepts known IDs and binds each to the first
-sender IP and subcarrier count for the session. Conflicting senders,
-unregistered IDs and out-of-order timestamps are ignored. This is an
-integrity check, not authentication. Use a trusted network with consent
-from everyone in the space. Keep the room map and any captures private.
+calibrating → live; each sensor needs 200 empty-room frames to calibrate. The receiver requires HMAC-authenticated frames for configured devices,
+rejects unregistered IDs, conflicting senders, wrong subcarrier counts and
+out-of-order timestamps, and rate-limits per-device/per-sender bursts. An
+optional `"peer"` entry pins the expected source IPv4 even before the first
+frame, closing the first-frame sender-pinning race. This is an integrity and
+authenticity check for the frame content; source-IP spoofing by a host that
+can also guess the peer IP remains a network-layer concern. Use a trusted
+network with consent from everyone in the space. Keep the room map, keys and
+any captures private.
 
 Use `python3 demo.py --udp-port 5500` for the legacy single-device CLI.
 Earlier firmware that lacks an ID works with this CLI only.
@@ -68,5 +91,6 @@ one per line from compatible sources — see `csi/esp32_receiver.py` for the ful
 
 ```json
 {"timestamp": 12.345, "amplitudes": [...], "phases": [...],
- "rssi": -47, "source": "esp32", "device_id": "CSI-02"}
+ "rssi": -47, "source": "esp32", "device_id": "CSI-02",
+ "auth": "<64 lowercase hex>"}
 ```

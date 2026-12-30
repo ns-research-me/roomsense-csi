@@ -1,5 +1,10 @@
-numpy>=1.24
-# Verification chart fallback when Matplotlib is absent.
-Pillow>=10
+# Exact runtime pins (tested together on Python 3.12; see pyproject.toml).
+numpy==2.5.5
+# Pillow is used only by verify_simulation.py to draw the SIMULATED chart.
+# pip-audit: GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (ImageMath INT32_MIN/-1)
+# affects Pillow 13.0.0; no upstream fix exists yet. The vulnerable ImageMath
+# API is never used and no untrusted images are opened (see SECURITY.md).
+# Revisit when a fixed Pillow release ships.
+Pillow==13.0.0
 # Optional, only for reading real ESP32 frames over a serial port:
-# pyserial>=3.5
+# pyserial==3.5

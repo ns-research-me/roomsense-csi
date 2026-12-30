@@ -1,6 +1,6 @@
 # RoomSense CSI
 
-[![CI](https://github.com/Nibalslim/roomsense-csi/actions/workflows/ci.yml/badge.svg)](https://github.com/Nibalslim/roomsense-csi/actions/workflows/ci.yml)
+[![CI](https://github.com/ns-research-me/roomsense-csi/actions/workflows/ci.yml/badge.svg)](https://github.com/ns-research-me/roomsense-csi/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 Presence, movement and intrusion detection for your rooms from WiFi
@@ -15,30 +15,29 @@ receiver, and watch each room's state live.
 > Your live dashboard is served locally by the receiver (step 4 below):
 > a hosted page cannot receive the boards' UDP frames.
 
-![Multi-room dashboard](dashboard/screenshot-desktop.png)
+Screenshots are not committed to this repository; run the simulator or replay
+mode below to see the dashboard locally.
 
-| Intrusion alert (simulated) | Mobile |
-| --- | --- |
-| ![Intrusion alert](dashboard/screenshot-intrusion.png) | ![Mobile dashboard](dashboard/screenshot-mobile.png) |
-
-## Quickstart — run it on real hardware
+## Quickstart - run it on real hardware
 
 **0. Download RoomSense CSI.** Clone the repo, or use GitHub's
 **Code → Download ZIP** button and unzip it:
 
 ```sh
-git clone https://github.com/Nibalslim/roomsense-csi.git
+git clone https://github.com/ns-research-me/roomsense-csi.git
 cd roomsense-csi
 ```
 
 You need, per room: a **classic ESP32 devkit** (~$5–10, e.g.
 ESP32-WROOM-32; avoid ESP8266, it has no CSI), a USB data cable, and a
-computer on the same WiFi network to run the receiver. Python 3.10+.
+computer on the same WiFi network to run the receiver. Python 3.12+ and
+Node.js 22.18+ (for the dashboard build).
 
 **1. Configure the board.** Copy `firmware/config.example.h` to
 `firmware/csi_local_config.h` (gitignored, so credentials stay local)
-and set your WiFi credentials, a unique `DEVICE_ID` per board, and
-`RECEIVER_IP` to the receiver computer's LAN address:
+and set your WiFi credentials, a unique `DEVICE_ID` per board,
+`RECEIVER_IP` to the receiver computer's LAN address, and a random
+`FRAME_AUTH_KEY` (16..256 characters; the receiver requires a matching key):
 
 ```c
 static const char* DEVICE_ID = "CSI-01";          // unique per board
@@ -46,7 +45,12 @@ static const char* WIFI_SSID = "YourWiFi";
 static const char* WIFI_PASSWORD = "…";
 static const char* RECEIVER_IP = "192.168.1.100"; // receiver computer
 static const uint16_t RECEIVER_PORT = 5500;
+static const char* FRAME_AUTH_KEY = "use-a-random-key-here"; // same in auth-keys.json
 ```
+
+A build without `firmware/csi_local_config.h` fails closed with an
+`#error`; the example header is only used for an explicit compile-only
+check (`-DCSI_ALLOW_PLACEHOLDER_CONFIG`).
 
 **2. Flash it.** With the board plugged in, from the project root:
 
@@ -60,12 +64,35 @@ Arduino IDE also works — see the [firmware guide](firmware/README.md).
 room and sensor name (the sample file has Living room, Kitchen,
 Hallway and Office). Edit it to match your boards.
 
-**4. Run the receiver.** Live mode is the default:
+**4. Build the local dashboard and run the receiver.** `rooms.py` serves the
+portable single-file dashboard (`RoomSense-CSI.html`, generated and
+gitignored); build it in this order once:
 
 ```sh
 python3 -m pip install -r requirements.txt
+python3 verify_simulation.py                 # writes dashboard/public/replay-run.json
+(cd dashboard && npm ci && npm run build)    # copies replay-run.json into dist/
+python3 build_offline.py                     # writes RoomSense-CSI.html
+```
+
+Create `auth-keys.json` (gitignored) with the **same** per-board key as
+`FRAME_AUTH_KEY`, optionally pinning the board's LAN IP; then start live mode:
+
+```sh
+cat > auth-keys.json <<'EOF'
+{"CSI-01": {"key": "use-a-random-key-here", "peer": "192.168.1.50"},
+ "CSI-02": {"key": "another-board-random-key"}}
+EOF
 python3 rooms.py
 ```
+
+Live UDP is **fail-closed**: without `auth-keys.json` (or `--auth-keys FILE`
+/ `CSI_FRAME_AUTH_KEYS_FILE`) the receiver refuses to start. Each frame carries
+an HMAC-SHA256 tag; an optional `"peer"` pins the expected source IPv4 and the
+receiver also pins the first valid sender/width/order. For a trusted lab LAN
+only, `--allow-unauthenticated-udp` is an explicit opt-out (it still verifies
+devices that have keys). The single-device `demo.py --udp-port 5500` uses the
+same key file and flags.
 
 Open the printed address (`http://127.0.0.1:8765/`). That page is
 your live dashboard. Every device carries an explicit **connection
@@ -174,9 +201,11 @@ The original single-room verification is separate.
   `intrusion_alert` / `device_anomaly`, emit events on change/alert.
   Thresholds are named constants, tuned on the simulator, to be re-tuned
   on real captures.
-- **`csi/esp32_receiver.py`** — UDP + serial JSON frame ingestion feeding
-  the identical pipeline; protocol documented in the module docstring.
-  No hardware needed to import or test (mock sockets/streams).
+- **`csi/esp32_receiver.py`** - UDP + serial JSON frame ingestion feeding
+  the identical pipeline; strict size/type/range validation, bounded reads,
+  and optional HMAC-SHA256 per-device authentication (`csi/auth.py`).
+  Protocol documented in the module docstring. No hardware needed to import
+  or test (mock sockets/streams).
 - **`firmware/esp32_csi.ino`** — ESP32 sketch capturing CSI via the
   `esp_wifi` CSI callback and streaming JSON frames over UDP.
   **Hardware testing pending.** See `firmware/README.md`.
@@ -194,12 +223,20 @@ The original single-room verification is separate.
 ## Developer checks (simulated)
 
 ```bash
-python3 -m pip install -r requirements.txt  # NumPy and Pillow
+python3 -m pip install -r requirements-dev.txt  # pinned runtime + security tools
 python3 demo.py                        # full simulated timeline
 python3 demo.py --scenario intrusion   # one scenario
 python3 -m unittest discover -s tests -v
 python3 verify_simulation.py           # end-to-end verification (below)
+(cd dashboard && npm ci && npm test && npm run build)
+python3 build_offline.py
 ```
+
+Security model, accepted residual risks and reporting: [SECURITY.md](SECURITY.md).
+Extending the code safely: [docs/DEVELOPER_SECURITY_GUIDE.md](docs/DEVELOPER_SECURITY_GUIDE.md).
+Physical-board validation: [docs/HARDWARE_TEST_CHECKLIST.md](docs/HARDWARE_TEST_CHECKLIST.md).
+Physical/network/human/privacy threat mapping: [docs/PHYSICAL_NETWORK_HUMAN_THREATS.md](docs/PHYSICAL_NETWORK_HUMAN_THREATS.md).
+Evolvability/dependency/threat-model policy: [docs/EVOLVABILITY.md](docs/EVOLVABILITY.md).
 
 ## Verification (simulated, end to end)
 
@@ -293,9 +330,20 @@ several recipients). For Gmail, use an
 [App Password](https://myaccount.google.com/apppasswords), not your
 account password.
 
-Optional tuning: `CSI_ALERT_COOLDOWN_SECONDS`,
-`CSI_ALERT_STATES` (comma-separated, default
-`intrusion_alert,device_anomaly`).
+Optional tuning: `CSI_ALERT_COOLDOWN_SECONDS` (finite, 0..86400, default 300)
+and `CSI_ALERT_STATES` (comma-separated; default
+`intrusion_alert,device_anomaly`; any detection state or connection state such
+as `disconnected`/`degraded` is accepted).
+
+Alert configuration is validated fail-closed: a malformed/oversized
+`CSI_ALERT_CONFIG` file, unknown field, bad address/token, or non-finite
+cooldown disables alerts with a console warning instead of crashing the
+receiver or bypassing the cooldown. SMTP STARTTLS verifies the server
+certificate and hostname (`ssl.create_default_context()`), and credentials are
+never sent without STARTTLS. Secrets are hidden from `repr(config)` and redacted
+from delivery-error logs; background sending uses one daemon worker with a
+bounded queue. Periodically re-run `pip-audit -r requirements.txt`; see
+[SECURITY.md](SECURITY.md) for the accepted Pillow advisory.
 
 ## License
 

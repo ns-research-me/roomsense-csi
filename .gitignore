@@ -8,3 +8,15 @@ firmware/csi_local_config.h
 .pio/
 .env
 alerts.json
+# Per-device HMAC keys for UDP/serial frame authentication (never commit).
+auth-keys.json
+# Generated build/verification artifacts.
+RoomSense-CSI.html
+RoomSense-CSI.html.tmp
+dashboard/public/replay-run.json
+verification-trace.png
+# CI-generated fuzz crash reports / gate outputs (corpus is committed).
+fuzz_crashes/
+mutation-gate-result.json
+soak-ci-result.json
+config-audit.log

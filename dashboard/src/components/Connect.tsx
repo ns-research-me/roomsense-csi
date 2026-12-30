@@ -153,23 +153,31 @@ export default function Connect({
 static const char* WIFI_SSID = "YourWiFi";
 static const char* WIFI_PASSWORD = "…";
 static const char* RECEIVER_IP = "192.168.1.100";  // this computer
-static const uint16_t RECEIVER_PORT = 5500;`}</Code>
+static const uint16_t RECEIVER_PORT = 5500;
+static const char* FRAME_AUTH_KEY = "use-a-random-key-here";`}</Code>
             <p className="card-sub">
               <code>DEVICE_ID</code> must match an entry in{' '}
               <code>rooms.json</code> — that file maps each board to its room
-              name. Find this computer’s LAN IP in its network settings
-              (<code>ipconfig</code> / <code>ip addr</code>).
+              name. Put the same <code>FRAME_AUTH_KEY</code> in the receiver’s
+              gitignored <code>auth-keys.json</code>. Find this computer’s LAN
+              IP in its network settings (<code>ipconfig</code> /{' '}
+              <code>ip addr</code>).
             </p>
           </div>
         </section>
 
         <section className="panel span-6">
-          <div className="panel-head"><h2>4 · Run the receiver</h2><span className="panel-meta">Python 3.10+</span></div>
+          <div className="panel-head"><h2>4 · Run the receiver</h2><span className="panel-meta">Python 3.12+</span></div>
           <div className="panel-body">
             <Code>{`python3 -m pip install -r requirements.txt
+python3 verify_simulation.py
+(cd dashboard && npm ci && npm run build)
+python3 build_offline.py
+# create auth-keys.json with each board's FRAME_AUTH_KEY, then:
 python3 rooms.py`}</Code>
             <p className="card-sub">
-              Live mode is the default: it listens for ESP32 frames on UDP
+              Live mode is the default: it requires HMAC-authenticated frames
+              using <code>auth-keys.json</code> (gitignored), listens on UDP
               5500 and prints the dashboard address (
               <code>http://127.0.0.1:8765/</code>). Open that address —{' '}
               <strong>that</strong> page is your live dashboard. This hosted

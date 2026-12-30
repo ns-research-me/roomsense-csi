@@ -30,6 +30,7 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 
 import numpy as np
 
@@ -48,11 +49,17 @@ INTRUSION_STEP_CHANGE_MIN = 0.09
 # end-to-end verification run in verify_simulation.py.
 INTRUSION_START_SHIFT_MAX = 0.06
 INTRUSION_END_SHIFT_MIN = 0.08
+# A shifted baseline (narrowband interference/static reflector) still counts
+# as an entry when the window ends at least this much farther from baseline.
+INTRUSION_SHIFTED_MARGIN = 0.03
 DEVICE_RSSI_RISE_MIN_DB = 3.5
 DEVICE_MEAN_SHIFT_MIN = 0.08
 
 WINDOW_FRAMES = 100
 STEP_FRAMES = 10
+# Direct library users (not RoomMonitor, which clears events per decision) may
+# process an unbounded stream; keep the diagnostic event history bounded.
+MAX_RETAINED_EVENTS = 1000
 
 
 def sliding_windows(
@@ -167,10 +174,14 @@ class CSIDetector:
         # Floor sigma: a subcarrier that happened to be silent during
         # calibration must not make every later frame infinitely anomalous.
         std = np.maximum(std, 0.02 * np.maximum(np.abs(mean), 1.0))
+        mean_rssi = float(rssi.mean())
+        if not (np.isfinite(mean).all() and np.isfinite(std).all()
+                and (std > 0).all() and math.isfinite(mean_rssi)):
+            raise ValueError("calibration produced a non-finite baseline")
         self.baseline = BaselineProfile(
             mean_amplitude=mean,
             std_amplitude=std,
-            mean_rssi=float(rssi.mean()),
+            mean_rssi=mean_rssi,
             n_frames=len(frames),
             source="simulated" if any(f.source == "simulated" for f in frames)
                    else frames[0].source,
@@ -187,8 +198,16 @@ class CSIDetector:
     def anomaly_score(self, features: WindowFeatures) -> float:
         """Diagonal-Mahalanobis distance of the window mean from baseline."""
         base = self._require_baseline()
-        z = (features.mean_amplitude - base.mean_amplitude) / base.std_amplitude
-        return float(np.sqrt(np.mean(z ** 2)))
+        if base.mean_amplitude.shape != features.mean_amplitude.shape:
+            raise ValueError("feature/baseline shape mismatch")
+        # Guard against a directly constructed or externally mutated baseline.
+        sigma = np.where(np.isfinite(base.std_amplitude) & (base.std_amplitude > 0),
+                         base.std_amplitude, 1.0)
+        z = (features.mean_amplitude - base.mean_amplitude) / sigma
+        score = float(np.sqrt(np.mean(z ** 2)))
+        if not math.isfinite(score):
+            raise ValueError("non-finite anomaly score")
+        return score
 
     def classify_window(self, frames: list[CSIFrame]) -> DetectionResult:
         base = self._require_baseline()
@@ -212,6 +231,10 @@ class CSIDetector:
             np.sqrt(np.mean((features.last_quarter_mean_amplitude
                              - base.mean_amplitude) ** 2)) / scale
         )
+        for name, value in (("mean_shift", mean_shift), ("rssi_shift", rssi_shift),
+                            ("start_shift", start_shift), ("end_shift", end_shift)):
+            if not math.isfinite(value):
+                raise ValueError(f"non-finite {name}")
         classification, confidence = self._classify(
             features, mean_shift, rssi_shift, start_shift, end_shift)
 
@@ -230,6 +253,8 @@ class CSIDetector:
                 source=source,
             )
             self.events.append(event)
+            if len(self.events) > MAX_RETAINED_EVENTS:
+                del self.events[:len(self.events) - MAX_RETAINED_EVENTS]
         self._last_classification = classification
 
         return DetectionResult(
@@ -277,8 +302,14 @@ class CSIDetector:
         # direction check keeps exits -- a step back *to* the baseline --
         # from alerting, and the RSSI check keeps a device/AP change
         # (signal rising, handled below) from alerting as a person.
+        # A pre-existing static channel shift (narrowband interference, a
+        # nearby reflector) can make start_shift exceed the empty-baseline
+        # bound.  An entry is still directional when the window ends clearly
+        # further from baseline than it started (exits move toward baseline).
+        clean_start = start_shift <= INTRUSION_START_SHIFT_MAX
+        shifted_entry = end_shift >= start_shift + INTRUSION_SHIFTED_MARGIN
         if (f.step_change >= INTRUSION_STEP_CHANGE_MIN and moving
-                and start_shift <= INTRUSION_START_SHIFT_MAX
+                and (clean_start or shifted_entry)
                 and end_shift >= INTRUSION_END_SHIFT_MIN
                 and rssi_shift < DEVICE_RSSI_RISE_MIN_DB):
             return Classification.INTRUSION_ALERT, 0.9

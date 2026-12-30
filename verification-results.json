@@ -10,7 +10,7 @@
     "step_frames": 10,
     "grace_s": 5.0,
     "decisions": 1140,
-    "raw_detector_events": 135
+    "raw_detector_events": 136
   },
   "timeline": [
     {
@@ -385,9 +385,9 @@
         "ground_truth": "intrusion"
       },
       {
-        "t": 454.45,
+        "t": 454.95,
         "classification": "movement",
-        "anomaly_score": 6.535,
+        "anomaly_score": 7.312,
         "ground_truth": "intrusion"
       },
       {

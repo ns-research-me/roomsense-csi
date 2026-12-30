@@ -121,9 +121,11 @@ def build_timeline(seed: int):
                 scenario, duration_s=end - start, start_time=float(start),
                 seed_offset=100 + i))
     frames.sort(key=lambda f: f.timestamp)
-    assert len(frames) == int(DURATION_S * SAMPLE_RATE_HZ), len(frames)
-    assert all(b.timestamp > a.timestamp
-               for a, b in zip(frames, frames[1:])), "timestamps not monotonic"
+    # Explicit checks (not assert) so `python -O` cannot skip timeline invariants.
+    if len(frames) != int(DURATION_S * SAMPLE_RATE_HZ):
+        raise RuntimeError(f"timeline length {len(frames)} != {int(DURATION_S * SAMPLE_RATE_HZ)}")
+    if not all(b.timestamp > a.timestamp for a, b in zip(frames, frames[1:])):
+        raise RuntimeError("timestamps not monotonic")
     return frames
 
 

@@ -29,9 +29,17 @@ anomalies use a static amplitude change and rising RSSI. The two scores
 use different units and thresholds. Only Replay shows Python results in the static dashboard.
 
 Run `python3 verify_simulation.py` from the project root to refresh the
-recording before building. Open `?mode=replay&t=453` to view the scripted
-alert. Results show both overall accuracy and accuracy after a five-second
-transition grace period.
+recording **before** `npm run build` (Vite copies `public/replay-run.json` into
+`dist/`). Open `?mode=replay&t=453` to view the scripted alert. Results show
+both overall accuracy and accuracy after a five-second transition grace period.
+Replay data is validated at runtime (`src/sim/replay.ts`): malformed,
+wrong-typed, oversized or non-finite files are rejected with a visible error
+instead of crashing the dashboard. `npm test` runs those validation tests and
+does not load any replay data until it passes validation.
+
+The hosted dashboard makes no third-party font/CDN requests; it uses local
+system font fallbacks. `node >= 22.18` is required for the built-in test
+runner's TypeScript support.
 
 ## Rooms
 

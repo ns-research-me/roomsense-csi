@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { Device } from '../sim/rooms';
 import { RoomIcon } from './Rooms';
 import {
   CONNECTION_META,
@@ -10,6 +9,7 @@ import {
   systemSummary,
   type ConnectionState,
 } from './connection';
+import { parseSnapshot, type Reading, type Snapshot } from '../sim/snapshot';
 
 /* Live receiver view, served by rooms.py on loopback. Primary path is a
    real ESP32 streaming UDP frames; --simulate serves the same view with
@@ -19,32 +19,16 @@ import {
    machine in csi/connection.py, plus frames/sec, last-frame time and
    time in state. Detection state is shown separately once live. */
 
-interface Reading extends Device {
-  state: string; age: number | null; score: number | null; rssi: number | null;
-  frames: number; calibrated: boolean; buffered: number;
-  connection_state?: string; time_in_state_s?: number;
-  last_frame_age_s?: number | null; frames_per_second?: number | null;
-  ever_connected?: boolean; reconnects?: number;
-}
-interface SnapshotEvent extends Device {
-  state: string; age: number; kind?: string;
-  connection_state?: string; previous_state?: string | null;
-}
-interface Snapshot {
-  source: 'simulated' | 'esp32';
-  devices: Reading[];
-  rejected: number;
-  calibration_frames: number;
-  events: SnapshotEvent[];
-  system?: { state: string; live: number; total: number };
-}
-
 const detectionStates: Record<string, [string, string]> = {
   waiting: ['Waiting for data', '#606c7e'], offline: ['No readings', '#606c7e'],
   calibrating: ['Calibrating', '#1c64d8'], warming_up: ['Collecting samples', '#1c64d8'],
   empty: ['Empty', '#177245'], presence_still: ['Still presence', '#1c64d8'],
   movement: ['Movement', '#a15c07'], intrusion_alert: ['Intrusion alert', '#b42318'],
   device_anomaly: ['Device anomaly', '#6941c6'],
+};
+const detectionOf = (state: string): [string, string] => {
+  if (Object.hasOwn(detectionStates, state)) return detectionStates[state];
+  return [state.slice(0, 48), '#606c7e'];
 };
 
 /** Connection state from the snapshot, with a fallback for older receivers. */
@@ -72,7 +56,10 @@ export default function Receiver() {
           cache: 'no-store',
         });
         if (!response.ok) throw new Error();
-        const state: Snapshot = await response.json();
+        // Fail closed on malformed/prototype-key/oversized snapshots; stay in
+        // the retry state instead of crashing the React tree.
+        const state = parseSnapshot(await response.json());
+        if (!state) throw new Error('invalid snapshot');
         if (!closed) { setData(state); setFailed(false); }
       } catch {
         if (!closed) { setData(null); setFailed(true); }
@@ -166,7 +153,7 @@ export default function Receiver() {
         <h2><RoomIcon room={room}/>{room}</h2>
         {sensors.map(d => {
           const connection = connectionOf(d);
-          const detection = detectionStates[d.state] ?? [d.state, '#606c7e'];
+          const detection = detectionOf(d.state);
           const fps = d.frames_per_second;
           return <div className="device" key={d.id}>
             <div className="device-name">{d.name}<small>{d.id}</small></div>
@@ -210,12 +197,13 @@ export default function Receiver() {
           || !['calibrating', 'warming_up', 'offline', 'waiting'].includes(e.state))
         .map((e, i) => {
         const isConnection = e.kind === 'connection' && isConnectionState(e.connection_state);
+        const detection = detectionOf(e.state);
         const label = isConnection
           ? CONNECTION_META[e.connection_state as ConnectionState].label
-          : (detectionStates[e.state]?.[0] ?? e.state);
+          : detection[0];
         const color = isConnection
           ? CONNECTION_META[e.connection_state as ConnectionState].color
-          : (detectionStates[e.state]?.[1] ?? '#606c7e');
+          : detection[1];
         return <div className={'event' + (e.state === 'intrusion_alert' ? ' event-alert' : '')} key={i}>
           <time>{formatDuration(e.age)} ago</time>
           <span>{e.room} · {e.name} ({e.id}){isConnection ? ' · connection' : ''}</span>

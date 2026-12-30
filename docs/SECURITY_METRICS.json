@@ -1,0 +1,210 @@
+{
+  "schema": 1,
+  "generated_for_round": 6,
+  "kloc_live": 20.609,
+  "files_live": 149,
+  "lines_live": 20609,
+  "python_tests_live": 167,
+  "rounds": [
+    {
+      "round": 1,
+      "kloc": null,
+      "new_findings": 12,
+      "cumulative_findings": 12,
+      "cumulative_by_class": {},
+      "new_by_class": {},
+      "mttr_minutes": null,
+      "mutation_caught": null,
+      "mutation_total": null,
+      "payload_families": 100,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "none (4h simulated soak added R2)",
+      "regime_detection": "n/a (not instrumented)",
+      "note": "R1 baseline findings RS-01..RS-13 (RS-04 merged); AQS 74 retrospective"
+    },
+    {
+      "round": 2,
+      "kloc": 14.29,
+      "new_findings": 12,
+      "cumulative_findings": 24,
+      "cumulative_by_class": {},
+      "new_by_class": {},
+      "mttr_minutes": 1.5,
+      "mutation_caught": 11,
+      "mutation_total": 11,
+      "payload_families": 205,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "4h simulated, 1.152M frames, 0 errors",
+      "regime_detection": "n/a (not instrumented)",
+      "note": "mutation 11/11 targeted old-behavior checks; MTTR proxy 18.2 min active / 12 findings"
+    },
+    {
+      "round": 3,
+      "kloc": 15.057,
+      "new_findings": 7,
+      "cumulative_findings": 31,
+      "cumulative_by_class": {
+        "Security": 13,
+        "Correctness / logic": 7,
+        "Robustness": 8,
+        "Performance": 1,
+        "Maintainability / process": 2
+      },
+      "new_by_class": {
+        "Security": 1,
+        "Correctness / logic": 2,
+        "Robustness": 2,
+        "Maintainability / process": 2
+      },
+      "mttr_minutes": 4.57,
+      "mutation_caught": 51,
+      "mutation_total": 51,
+      "payload_families": 266,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "8h simulated across 3 restarts, 2.304M frames, 0 errors",
+      "regime_detection": "n/a (not instrumented)",
+      "note": "MTTR proxy 32 min active / 7 findings; multi-lens ledger 87 files/15,057 lines"
+    },
+    {
+      "round": 4,
+      "kloc": 16.451,
+      "new_findings": 4,
+      "cumulative_findings": 35,
+      "cumulative_by_class": {
+        "Security": 13,
+        "Correctness / logic": 8,
+        "Robustness": 9,
+        "Performance": 1,
+        "Maintainability / process": 4
+      },
+      "new_by_class": {
+        "Correctness / logic": 1,
+        "Robustness": 1,
+        "Maintainability / process": 2
+      },
+      "mttr_minutes": 6.75,
+      "mutation_caught": 51,
+      "mutation_total": 51,
+      "payload_families": 592,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "24h simulated (3x8h), 6.912M frames, 0 errors",
+      "regime_detection": "n/a (not instrumented)",
+      "note": "MTTR proxy 27 min R3->R4 close / 4 findings; ledger 119 files/16,451 lines"
+    },
+    {
+      "round": 5,
+      "kloc": 17.247,
+      "new_findings": 7,
+      "cumulative_findings": 42,
+      "cumulative_by_class": {
+        "Security": 16,
+        "Correctness / logic": 8,
+        "Robustness": 9,
+        "Performance": 2,
+        "Maintainability / process": 7
+      },
+      "new_by_class": {
+        "Security": 3,
+        "Performance": 1,
+        "Maintainability / process": 3
+      },
+      "mttr_minutes": 9.57,
+      "mutation_caught": 51,
+      "mutation_total": 51,
+      "payload_families": 592,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "24h simulated (3x8h), 6.912M frames, 0 errors",
+      "regime_detection": "12/12 = 100.0% (meta-audit seeded faults)",
+      "note": "MTTR proxy 67 min active / 7 findings; ledger 126 files/17,247 lines; AQS 98"
+    },
+    {
+      "round": 6,
+      "kloc": 20.609,
+      "new_findings": 10,
+      "cumulative_findings": 52,
+      "cumulative_by_class": {
+        "Security": 16,
+        "Correctness / logic": 8,
+        "Robustness": 9,
+        "Performance": 2,
+        "Maintainability / process": 17
+      },
+      "new_by_class": {
+        "Maintainability / process": 10
+      },
+      "mttr_minutes": 17.9,
+      "mutation_caught": 51,
+      "mutation_total": 51,
+      "payload_families": 672,
+      "ci_pass_rate_pct": 100.0,
+      "soak": "48h simulated x 12 sensors/4 rooms (4.118M frames, 0 violations) + 20 Hz isolation",
+      "regime_detection": "carried R5 12/12 = 100.0%; game-day 7/7 held; live pen-test 42/42 checks held",
+      "note": "includes Round 6b penetration expansion (10 findings, 80 new families); measured MTTR from findings log; ledger 149 files/20,609 lines"
+    }
+  ],
+  "program_kpis": {
+    "ssdf": {
+      "mapped": 42,
+      "statuses": {
+        "Gap": 3,
+        "Met": 25,
+        "Partial": 14
+      }
+    },
+    "runbooks": 5,
+    "triggers": 5,
+    "risk": {
+      "rows": 17,
+      "overdue": 0,
+      "problems": 0,
+      "ok": true
+    },
+    "mttr": {
+      "measured": 17.9,
+      "rows": 10,
+      "note": "measured open->fix commit timestamps in docs/metrics_findings.jsonl"
+    }
+  },
+  "trend": {
+    "new_findings": [
+      12,
+      12,
+      7,
+      4,
+      7,
+      10
+    ],
+    "cumulative_findings": [
+      12,
+      24,
+      31,
+      35,
+      42,
+      52
+    ],
+    "payload_families": [
+      100,
+      205,
+      266,
+      592,
+      592,
+      672
+    ],
+    "mutation_caught": [
+      null,
+      11,
+      51,
+      51,
+      51,
+      51
+    ],
+    "ci_gate_rate": [
+      "100.0% local (remote CI n/a)",
+      "100.0% local (remote CI n/a)",
+      "100.0% local (remote CI n/a)",
+      "100.0% local (remote CI n/a)",
+      "100.0% local (remote CI n/a)",
+      "100.0% local (remote CI n/a)"
+    ]
+  }
+}
