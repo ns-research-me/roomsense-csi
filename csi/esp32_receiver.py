@@ -181,6 +181,12 @@ class UDPReceiver:
         if sock is None:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
+                # Burst tolerance: default buffers drop datagrams when a
+                # board (or pen test) sends frames back-to-back.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            except OSError:
+                pass
+            try:
                 sock.bind((host, port))
             except OSError:
                 sock.close()
