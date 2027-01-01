@@ -3,8 +3,11 @@ name: Security Calendar
 on:
   schedule:
     - cron: "17 5 * * 1"              # weekly persona rotation (Monday)
-    - cron: "41 3 1-7 * 6"            # monthly chaos game day (first Saturday)
-    - cron: "23 4 1-7 1,4,7,10 1"       # quarterly re-audit (first Monday Jan/Apr/Jul/Oct)
+    # Cron ORs day-of-month and day-of-week when both are restricted, so
+    # "first weekday" schedules below use weekday-only crons plus a gate
+    # step in each job that skips unless the UTC day-of-month is <= 7.
+    - cron: "41 3 * * 6"            # every Saturday; gate keeps first Saturday only (monthly chaos)
+    - cron: "23 4 * 1,4,7,10 1"       # Mondays in Jan/Apr/Jul/Oct; gate keeps first Monday only (quarterly)
   workflow_dispatch:
     inputs:
       mode:
@@ -53,34 +56,51 @@ jobs:
 
   monthly-chaos:
     name: Monthly chaos game day
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'chaos' || github.event.schedule == '41 3 1-7 * 6'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'chaos' || github.event.schedule == '41 3 * * 6'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: First-Saturday gate
+        id: first-week-gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          day=$(date -u +%-d)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$day" -le 7 ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping: not the first Saturday of the month (UTC day-of-month $day)."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           python-version: "3.12"
           cache: pip
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - name: Install pinned deps, npm packages and host compiler
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y g++
           python -m pip install -r requirements-dev.txt
           cd dashboard && npm ci --no-audit --no-fund
       - name: Run monthly chaos game day and live penetration test
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: |
           python scripts/game_day.py --mode chaos --out game-day-chaos.md
           python scripts/pen_test.py --out pen-test-result.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.first-week-gate.outputs.proceed == 'true'
         with:
           name: game-day-chaos
           path: |
@@ -91,45 +111,66 @@ jobs:
 
   quarterly-reaudit:
     name: Quarterly re-audit (R4 procedure)
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'quarterly' || github.event.schedule == '23 4 1-7 1,4,7,10 1'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'quarterly' || github.event.schedule == '23 4 * 1,4,7,10 1'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
+      - name: First-Monday gate
+        id: first-week-gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          day=$(date -u +%-d)
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ "$day" -le 7 ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping: not the first Monday of the quarter month (UTC day-of-month $day)."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           python-version: "3.12"
           cache: pip
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.first-week-gate.outputs.proceed == 'true'
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
       - name: Install pinned deps, npm packages and host compiler
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y g++
           python -m pip install -r requirements-dev.txt
           cd dashboard && npm ci --no-audit --no-fund
       - name: Quarterly readiness gate (risk register, docs, full suite)
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: python scripts/game_day.py --mode quarterly --out game-day-quarterly.md
       - name: Mutation gate
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: python scripts/mutation_gate.py --threshold 90 --critical-threshold 95 --critical-modules receiver,detector,alerts,firmware-json --out mutation-gate-result.json
       - name: Dashboard tests and build
+        if: steps.first-week-gate.outputs.proceed == 'true'
         working-directory: dashboard
         run: npm test && npm run build
       - name: Verify scripts
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: |
           python verify_simulation.py
           python verify_rooms.py
           python demo.py
           python build_offline.py
       - name: Regenerate metrics artifact
+        if: steps.first-week-gate.outputs.proceed == 'true'
         run: python scripts/security_metrics.py --out docs/SECURITY_METRICS.md --json docs/SECURITY_METRICS.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.first-week-gate.outputs.proceed == 'true'
         with:
           name: game-day-quarterly
           path: |
