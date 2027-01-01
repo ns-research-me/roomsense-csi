@@ -156,12 +156,19 @@ class TestProgramArtifacts(unittest.TestCase):
             self.assertTrue(persona["tests"])
         self.assertEqual(len({p["id"] for p in module.PERSONAS}), 12)
         workflow = (ROOT / ".github" / "workflows" / "security-calendar.yml").read_text(encoding="utf8")
-        for cron in ("17 5 * * 1", "41 3 1-7 * 6", "23 4 1-7 1,4,7,10 1"):
+        for cron in ("17 5 * * 1", "41 3 * * 6", "23 4 * 1,4,7,10 1"):
             self.assertIn(cron, workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertNotIn("pull_request_target", workflow)
         self.assertNotIn("uses: actions/checkout@v", workflow)  # SHA-pinned
         self.assertIn("game_day.py --mode chaos", workflow)
+        # Weekday-only crons plus a gate keep first-weekday jobs to day <= 7.
+        self.assertIn("first-week-gate", workflow)
+        # Replay is generated before the dashboard build copies it to dist/.
+        self.assertLess(workflow.index("python verify_simulation.py"),
+                        workflow.index("npm test && npm run build"))
+        self.assertLess(workflow.index("npm test && npm run build"),
+                        workflow.index("python build_offline.py"))
 
     def test_hardware_campaign_rehearsal_runs_end_to_end(self):
         with tempfile.TemporaryDirectory() as tmp:
