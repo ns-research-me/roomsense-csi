@@ -155,17 +155,22 @@ jobs:
       - name: Mutation gate
         if: steps.first-week-gate.outputs.proceed == 'true'
         run: python scripts/mutation_gate.py --threshold 90 --critical-threshold 95 --critical-modules receiver,detector,alerts,firmware-json --out mutation-gate-result.json
-      - name: Dashboard tests and build
-        if: steps.first-week-gate.outputs.proceed == 'true'
-        working-directory: dashboard
-        run: npm test && npm run build
+      # verify_simulation.py writes dashboard/public/replay-run.json, so it
+      # must run before the dashboard build for Vite to copy the replay into
+      # dashboard/dist/ where build_offline.py expects it.
       - name: Verify scripts
         if: steps.first-week-gate.outputs.proceed == 'true'
         run: |
           python verify_simulation.py
           python verify_rooms.py
           python demo.py
-          python build_offline.py
+      - name: Dashboard tests and build
+        if: steps.first-week-gate.outputs.proceed == 'true'
+        working-directory: dashboard
+        run: npm test && npm run build
+      - name: Offline bundle
+        if: steps.first-week-gate.outputs.proceed == 'true'
+        run: python build_offline.py
       - name: Regenerate metrics artifact
         if: steps.first-week-gate.outputs.proceed == 'true'
         run: python scripts/security_metrics.py --out docs/SECURITY_METRICS.md --json docs/SECURITY_METRICS.json
